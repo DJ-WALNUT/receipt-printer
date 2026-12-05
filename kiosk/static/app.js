@@ -26,6 +26,8 @@
     values: {},
     sheets: 1,
     same: false,         // 여러 장을 모두 같은 문제로 뽑을지 (same_sheets 인 모드에서만 고를 수 있다)
+    gender: null,        // 뽑는 사람이 고른 성별. 고르기 전에는 뽑을 수 없다. 처음으로 돌아가면 지운다
+    age: null,           // 뽑는 사람이 고른 연령대
     phase: 'form',       // form | sending | printing | done | failed
     notice: '',          // 옵션 화면에 보일 오류
     noticeField: null,   // 그 오류가 어느 항목 탓인지 (항목 id)
@@ -198,6 +200,8 @@
     state.values = {};
     state.sheets = 1;
     state.same = false;
+    state.gender = null;
+    state.age = null;
     state.notice = '';
     state.noticeField = null;
     state.phase = 'form';
@@ -326,7 +330,7 @@
     dom.panel.appendChild(el('h2', 'panel__title', state.catalog ? '칸을 하나 골라 보세요' : '불러오는 중이에요'));
     if (!state.catalog) { return; }
     var steps = el('ol', 'steps');
-    ['왼쪽 판에서 뽑고 싶은 칸을 눌러요.', '난이도나 장 수를 정해요.', '뽑기를 누르면 프린터에서 종이가 나와요.']
+    ['왼쪽 판에서 뽑고 싶은 칸을 눌러요.', '성별과 나이를 고르고, 난이도나 장 수를 정해요.', '뽑기를 누르면 프린터에서 종이가 나와요.']
       .forEach(function (text) { steps.appendChild(el('li', null, text)); });
     dom.panel.appendChild(steps);
     var bottom = el('div', 'panel__push');
@@ -340,6 +344,7 @@
     var content = state.content;
     var mode = state.mode;
     dom.panel.appendChild(el('h2', 'panel__title', state.numbers[content.name] + '번 ' + content.title));
+    if (profile()) { dom.panel.appendChild(renderProfile()); }
 
     if (content.modes.length > 1) {
       var modes = el('div', 'segments');
@@ -373,7 +378,42 @@
     refreshGo();
   }
 
+  /* 뽑기 전에 꼭 고르는 성별·연령대 목록. 서버가 주지 않으면(옛 서버) null 이고, 그때는 묻지 않는다. */
+  function profile() {
+    return state.catalog && state.catalog.profile ? state.catalog.profile : null;
+  }
+
+  function renderProfile() {
+    var box = el('div', 'field');
+    var wrong = state.notice && state.noticeField === 'profile';
+    [['성별', 'gender', profile().genders, ' choices--2'], ['나이', 'age', profile().ages, '']].forEach(function (part) {
+      var label = el('span', 'field__label', part[0]);
+      label.appendChild(el('span', 'field__note', '꼭 골라 주세요'));
+      box.appendChild(label);
+      var row = el('div', 'choices profile' + part[3]);
+      row.setAttribute('role', 'group');
+      row.setAttribute('aria-label', part[0]);
+      part[2].forEach(function (value) {
+        var node = button('choice' + (part[2].length > 4 ? ' choice--small' : ''), value, function () {
+          state[part[1]] = value;
+          if (state.noticeField === 'profile') { state.notice = ''; state.noticeField = null; }
+          renderPanel();
+        });
+        node.setAttribute('aria-pressed', state[part[1]] === value ? 'true' : 'false');
+        row.appendChild(node);
+      });
+      box.appendChild(row);
+    });
+    if (wrong) {
+      var notice = el('p', 'notice notice--field', state.notice);
+      notice.setAttribute('role', 'alert');
+      box.appendChild(notice);
+    }
+    return box;
+  }
+
   function noticeShownAtField() {
+    if (state.noticeField === 'profile' && profile()) { return true; }
     if (!state.noticeField || !state.mode) { return false; }
     return state.mode.fields.some(function (field) { return field.id === state.noticeField; });
   }
@@ -572,6 +612,10 @@
      꼭 넣어야 하는 칸이 비었는지만 본다. 나머지 검사는 서버가 한다. */
   function missing() {
     if (!state.mode) { return ''; }
+    if (profile() && (!state.gender || !state.age)) {
+      return !state.gender && !state.age ? '성별과 나이를 고르면 뽑을 수 있어요.'
+        : !state.gender ? '성별을 고르면 뽑을 수 있어요.' : '나이를 고르면 뽑을 수 있어요.';
+    }
     var reason = '';
     state.mode.fields.forEach(function (field) {
       if (reason) { return; }
@@ -715,7 +759,8 @@
     renderAll();
     api('POST', '/api/print', {
       content: contentName, mode: state.mode.id, values: collectValues(), sheets: state.mode.sheets ? state.sheets : 1,
-      same: !!(state.mode.sheets && state.mode.same_sheets && state.same && state.sheets > 1)
+      same: !!(state.mode.sheets && state.mode.same_sheets && state.same && state.sheets > 1),
+      gender: state.gender || '', age: state.age || ''
     }).then(function (result) {
       if (result.status === 202) {
         state.job = result.data;

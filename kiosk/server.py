@@ -26,6 +26,8 @@ USAGE_PATH = HERE / "data" / "usage.csv"   # 이용실적 기록 (저장소에 �
 STATS_DAYS = 30            # 관리 페이지에서 기간을 안 고르면 최근 이만큼
 IMAGE_PAGE = 60            # 이미지 목록 한 번에 보여 줄 개수
 IMAGE_NAME = re.compile(r"(\d{8})_(\d{6})(?:_(.+))?\.png")   # receipt.save_output 이 만드는 이름
+GENDERS = ["남자", "여자"]   # 뽑기 전에 고르는 성별 (이용실적 기록용)
+AGES = ["0~8세", "9~13세", "14~16세", "17~19세", "20~24세", "25세 이상"]   # 뽑기 전에 고르는 연령대
 
 log = logging.getLogger("kiosk")
 
@@ -106,6 +108,7 @@ def create_app(queue: JobQueue | None = None, pin: str | None = None, root: Path
         described["admin_enabled"] = bool(pin)
         described["name"] = theme["name"]
         described["version"] = version
+        described["profile"] = {"genders": GENDERS, "ages": AGES}
         if described["role"] == hub.STAFF:
             described["errors"] = list(catalog.errors)   # 설정 오류로 빠진 콘텐츠와 이유
         return jsonify(described)
@@ -127,8 +130,14 @@ def create_app(queue: JobQueue | None = None, pin: str | None = None, root: Path
             same = hub.check_same(mode, body.get("same")) and sheets > 1   # 한 장이면 보통 작업과 같다
         except hub.HubError as e:
             return jsonify({"error": str(e), "field": e.field}), 400
+        # 방문자는 성별과 연령대를 꼭 골라야 한다. 운영자는 비워도 되지만, 보낸다면 목록 안의 값이어야 한다.
+        gender, age = body.get("gender"), body.get("age")
+        if who != hub.STAFF or gender or age:
+            if gender not in GENDERS or age not in AGES:
+                return jsonify({"error": "성별과 연령대를 골라 주세요.", "field": "profile"}), 400
         try:
-            job = queue.submit(content, args, sheets, who, same=same, mode=mode_id)
+            job = queue.submit(content, args, sheets, who, same=same, mode=mode_id,
+                               gender=gender or "", age=age or "")
         except Busy:
             return error("지금 다른 인쇄가 진행 중이에요. 잠시만 기다려 주세요.", 409)
         return jsonify(job.to_dict()), 202

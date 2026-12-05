@@ -47,6 +47,8 @@ class Job:
     cancel: bool = field(default=False, repr=False)
     same: bool = False      # 모든 장을 같은 문제로 뽑는다 (스크립트를 한 번만 실행)
     mode: str = ""          # 어떤 모드로 뽑았는지 (이용실적 기록용)
+    gender: str = ""        # 뽑은 사람이 고른 성별 (이용실적 기록용)
+    age: str = ""           # 뽑은 사람이 고른 연령대 (이용실적 기록용)
 
     def to_dict(self):
         return {"id": self.id, "title": self.title, "state": self.state,
@@ -97,12 +99,12 @@ class JobQueue:
 
     # ---- 바깥에서 부르는 것
 
-    def submit(self, content, args, sheets, role, same=False, mode=""):
+    def submit(self, content, args, sheets, role, same=False, mode="", gender="", age=""):
         with self._wake:
             if role != hub.STAFF and any(j.role != hub.STAFF and j.state in ACTIVE for j in self._jobs.values()):
                 raise Busy()
             job = Job(uuid.uuid4().hex[:12], content.title, role, sheets, content=content, args=list(args),
-                      same=bool(same) and sheets > 1, mode=mode)
+                      same=bool(same) and sheets > 1, mode=mode, gender=gender, age=age)
             self._jobs[job.id] = job
             self._queue.append(job)
             self._wake.notify()

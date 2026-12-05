@@ -10,6 +10,8 @@ from kiosk.jobs import JobQueue
 from kiosk.server import create_app
 from kiosk.usage import UsageLog, summarize
 
+PROFILE = {"gender": "여자", "age": "9~13세"}   # 방문자는 뽑기 전에 꼭 고른다
+
 TOML = '''
 title = "스도쿠"
 seed_prefix = "S"
@@ -68,7 +70,7 @@ def test_admin_page_and_apis_need_staff(admin):
 
 
 def test_finished_print_is_recorded_and_summed(admin):
-    job = admin.post("/api/print", json={"content": "sudoku", "mode": "new", "values": {}, "sheets": 2}).get_json()
+    job = admin.post("/api/print", json={**PROFILE, "content": "sudoku", "mode": "new", "values": {}, "sheets": 2}).get_json()
     poll(admin, job["id"], "done")
     deadline = time.time() + 3
     while not admin.usage_path.exists() and time.time() < deadline:
@@ -81,6 +83,7 @@ def test_finished_print_is_recorded_and_summed(admin):
     csv = admin.get("/api/admin/usage.csv")
     text = csv.data.decode("utf-8")
     assert text.startswith("﻿시각,콘텐츠") and "sudoku,스도쿠,new,visitor,2,2,done" in text
+    assert text.splitlines()[0].endswith(",성별,연령대") and text.splitlines()[1].endswith(",여자,9~13세")
     assert "attachment" in csv.headers["Content-Disposition"]
 
 
@@ -147,3 +150,19 @@ def test_summarize_fills_empty_days_and_skips_broken_lines(tmp_path):
     s = summarize(rows, datetime.date(2026, 11, 1), datetime.date(2026, 11, 3))
     assert s["total"] == {"jobs": 2, "sheets": 3, "visitor_sheets": 2, "staff_sheets": 1, "failed": 1}
     assert [d["sheets"] for d in s["by_date"]] == [0, 3, 0]
+
+
+def test_old_log_without_gender_and_age_keeps_working(tmp_path):
+    """성별·연령대 열이 생기기 전 파일: 옛 줄은 빈칸으로 읽고, 머리줄만 새 것으로 바꾼 뒤 덧붙인다."""
+    path = tmp_path / "u.csv"
+    old_head = "시각,콘텐츠,제목,모드,역할,요청 장수,인쇄 장수,상태,같은 문제,메시지"
+    path.write_bytes(("﻿" + old_head + "\r\n2026-11-02 10:00:00,a,가,new,visitor,2,2,done,,\r\n").encode("utf-8"))
+    log = UsageLog(path)
+    job = wait(JobQueue(runner=FakeRunner()).submit(content(), [], 1, hub.VISITOR, gender="남자", age="25세 이상"),
+               "done")
+    log.record(job, datetime.datetime(2026, 11, 3, 9, 0, 0))
+    rows = log.rows()
+    assert [(r["gender"], r["age"]) for r in rows] == [("", ""), ("남자", "25세 이상")]
+    lines = path.read_bytes().decode("utf-8-sig").split("\r\n")
+    assert lines[0] == old_head + ",성별,연령대"
+    assert lines[1] == "2026-11-02 10:00:00,a,가,new,visitor,2,2,done,,"

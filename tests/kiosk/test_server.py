@@ -9,6 +9,8 @@ from fakes import FakeRunner
 from kiosk.jobs import JobQueue
 from kiosk.server import cleanup_outputs, create_app
 
+PROFILE = {"gender": "여자", "age": "9~13세"}   # 방문자는 뽑기 전에 꼭 고른다
+
 
 def make_client(pin="1234", gate=False):
     runner = FakeRunner(gate=gate)
@@ -65,7 +67,7 @@ def test_catalog_for_visitor(client):
 
 
 def test_print_and_poll(client):
-    r = client.post("/api/print", json={"content": "sudoku", "mode": "new", "values": {"level": "hard"}, "sheets": 2})
+    r = client.post("/api/print", json={**PROFILE, "content": "sudoku", "mode": "new", "values": {"level": "hard"}, "sheets": 2})
     assert r.status_code == 202
     job = poll(client, r.get_json()["id"], "done")
     assert job["done"] == 2 and job["title"] == "스도쿠"
@@ -75,7 +77,7 @@ def test_print_and_poll(client):
 
 
 def test_visitor_picks_nicknames_for_ladder(client):
-    body = {"content": "ladder", "mode": "new", "values": {"names": ["호랑이", "토끼", "곰"]}, "sheets": 1}
+    body = {**PROFILE, "content": "ladder", "mode": "new", "values": {"names": ["호랑이", "토끼", "곰"]}, "sheets": 1}
     r = client.post("/api/print", json=body)
     assert r.status_code == 202
     poll(client, r.get_json()["id"], "done")
@@ -83,21 +85,50 @@ def test_visitor_picks_nicknames_for_ladder(client):
 
 
 @pytest.mark.parametrize("body", [
-    {"content": "sudoku", "mode": "new", "values": {}, "sheets": 5},                  # 방문자는 4장까지
-    {"content": "bingo", "mode": "blank", "values": {}, "sheets": 1},                # 운영자 전용 모드
-    {"content": "text", "mode": "new", "values": {}, "sheets": 1},                   # 키오스크에 없는 콘텐츠
-    {"content": "nope", "mode": "new", "values": {}, "sheets": 1},
-    {"content": "tarot", "mode": "again", "values": {"seed": "안녕하세요"}, "sheets": 1},
-    {"content": "ladder", "mode": "new", "values": {"names": ["민수", "지아"]}, "sheets": 1},
-    {"content": "sudoku", "mode": "new", "values": "x", "sheets": 1},
-    {"content": "sudoku", "mode": "new"},
-    {"content": ["sudoku"], "mode": "new", "values": {}, "sheets": 1},
+    {**PROFILE, "content": "sudoku", "mode": "new", "values": {}, "sheets": 5},                  # 방문자는 4장까지
+    {**PROFILE, "content": "bingo", "mode": "blank", "values": {}, "sheets": 1},                # 운영자 전용 모드
+    {**PROFILE, "content": "text", "mode": "new", "values": {}, "sheets": 1},                   # 키오스크에 없는 콘텐츠
+    {**PROFILE, "content": "nope", "mode": "new", "values": {}, "sheets": 1},
+    {**PROFILE, "content": "tarot", "mode": "again", "values": {"seed": "안녕하세요"}, "sheets": 1},
+    {**PROFILE, "content": "ladder", "mode": "new", "values": {"names": ["민수", "지아"]}, "sheets": 1},
+    {**PROFILE, "content": "sudoku", "mode": "new", "values": "x", "sheets": 1},
+    {**PROFILE, "content": "sudoku", "mode": "new"},
+    {**PROFILE, "content": ["sudoku"], "mode": "new", "values": {}, "sheets": 1},
     [1, 2, 3],
 ])
 def test_visitor_requests_are_refused(client, body):
     r = client.post("/api/print", json=body)
     assert r.status_code == 400 and r.get_json()["error"]
     assert client.runner.calls == []
+
+
+def test_catalog_lists_gender_and_age_choices(client):
+    profile = client.get("/api/catalog").get_json()["profile"]
+    assert profile["genders"] == ["남자", "여자"]
+    assert profile["ages"] == ["0~8세", "9~13세", "14~16세", "17~19세", "20~24세", "25세 이상"]
+
+
+@pytest.mark.parametrize("profile", [
+    {},                                         # 안 고름
+    {"gender": "여자"},                          # 연령대 안 고름
+    {"age": "9~13세"},                           # 성별 안 고름
+    {"gender": "", "age": ""},
+    {"gender": "모름", "age": "9~13세"},          # 목록에 없는 값
+    {"gender": "남자", "age": "100세"},
+    {"gender": ["남자"], "age": "9~13세"},
+])
+def test_visitor_must_choose_gender_and_age(client, profile):
+    r = client.post("/api/print", json={**profile, "content": "tarot", "mode": "new", "values": {}, "sheets": 1})
+    assert r.status_code == 400 and r.get_json()["field"] == "profile" and "성별" in r.get_json()["error"]
+    assert client.runner.calls == []
+
+
+def test_staff_may_skip_gender_and_age_but_not_send_wrong_ones(client):
+    client.post("/api/admin/login", json={"pin": "1234"})
+    body = {"content": "tarot", "mode": "new", "values": {}, "sheets": 1}
+    assert client.post("/api/print", json=body).status_code == 202
+    assert client.post("/api/print", json={**body, "gender": "", "age": ""}).status_code == 202
+    assert client.post("/api/print", json={**body, "gender": "모름", "age": "9~13세"}).status_code == 400
 
 
 def test_not_json_is_refused(client):
@@ -107,7 +138,7 @@ def test_not_json_is_refused(client):
 
 def test_busy_gives_409():
     c = make_client(gate=True)
-    body = {"content": "tarot", "mode": "new", "values": {}, "sheets": 1}
+    body = {**PROFILE, "content": "tarot", "mode": "new", "values": {}, "sheets": 1}
     assert c.post("/api/print", json=body).status_code == 202
     r = c.post("/api/print", json=body)
     assert r.status_code == 409 and "다른 인쇄" in r.get_json()["error"]
@@ -122,7 +153,7 @@ def test_admin_login_unlocks_staff(client):
     d = client.get("/api/catalog").get_json()
     assert d["role"] == "staff" and d["max_sheets"] == 20
     assert "blank" in [m["id"] for i in all_items(d["menu"]) if i["name"] == "bingo" for m in i["modes"]]
-    r = client.post("/api/print", json={"content": "bingo", "mode": "blank", "values": {}, "sheets": 20})
+    r = client.post("/api/print", json={**PROFILE, "content": "bingo", "mode": "blank", "values": {}, "sheets": 20})
     assert r.status_code == 202
     assert r.get_json()["id"] in [j["id"] for j in client.get("/api/admin/jobs").get_json()]
     assert "cancelled" in client.post("/api/admin/cancel").get_json()
@@ -199,9 +230,9 @@ def test_missing_or_broken_theme_file_uses_defaults(tmp_path):
 
 
 def test_error_says_which_field(client):
-    r = client.post("/api/print", json={"content": "sudoku", "mode": "answer", "values": {"number": "안녕"}, "sheets": 1})
+    r = client.post("/api/print", json={**PROFILE, "content": "sudoku", "mode": "answer", "values": {"number": "안녕"}, "sheets": 1})
     assert r.status_code == 400 and r.get_json()["field"] == "number"
-    r = client.post("/api/print", json={"content": "sudoku", "mode": "new", "values": {}, "sheets": 9})
+    r = client.post("/api/print", json={**PROFILE, "content": "sudoku", "mode": "new", "values": {}, "sheets": 9})
     assert r.status_code == 400 and r.get_json()["field"] is None
 
 
@@ -230,7 +261,7 @@ def test_catalog_version_changes_when_the_server_restarts(client):
 # ---------------------------------------------------------------- 같은 문제 여러 장
 
 def test_same_print_runs_once_with_copies(client):
-    r = client.post("/api/print", json={"content": "sudoku", "mode": "new", "values": {}, "sheets": 3, "same": True})
+    r = client.post("/api/print", json={**PROFILE, "content": "sudoku", "mode": "new", "values": {}, "sheets": 3, "same": True})
     assert r.status_code == 202 and r.get_json()["same"] is True
     job = poll(client, r.get_json()["id"], "done")
     assert job["done"] == 3 and len(client.runner.calls) == 1
@@ -238,17 +269,17 @@ def test_same_print_runs_once_with_copies(client):
 
 
 def test_same_with_one_sheet_is_an_ordinary_job(client):
-    r = client.post("/api/print", json={"content": "sudoku", "mode": "new", "values": {}, "sheets": 1, "same": True})
+    r = client.post("/api/print", json={**PROFILE, "content": "sudoku", "mode": "new", "values": {}, "sheets": 1, "same": True})
     assert r.status_code == 202 and r.get_json()["same"] is False
     poll(client, r.get_json()["id"], "done")
     assert client.runner.calls[0][1] == ["--level", "medium"]
 
 
 @pytest.mark.parametrize("body", [
-    {"content": "tarot", "mode": "new", "values": {}, "sheets": 2, "same": True},      # 받지 않는 모드
-    {"content": "sudoku", "mode": "new", "values": {}, "sheets": 5, "same": True},     # 방문자는 4장까지
-    {"content": "sudoku", "mode": "new", "values": {}, "sheets": 2, "same": "yes"},
-    {"content": "sudoku", "mode": "new", "values": {}, "sheets": 2, "same": 1},
+    {**PROFILE, "content": "tarot", "mode": "new", "values": {}, "sheets": 2, "same": True},      # 받지 않는 모드
+    {**PROFILE, "content": "sudoku", "mode": "new", "values": {}, "sheets": 5, "same": True},     # 방문자는 4장까지
+    {**PROFILE, "content": "sudoku", "mode": "new", "values": {}, "sheets": 2, "same": "yes"},
+    {**PROFILE, "content": "sudoku", "mode": "new", "values": {}, "sheets": 2, "same": 1},
 ])
 def test_bad_same_requests_are_refused(client, body):
     r = client.post("/api/print", json=body)
