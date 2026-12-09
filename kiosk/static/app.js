@@ -42,7 +42,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var dom = {
     name: $('name'), status: $('status'), tabs: $('tabs'), grid: $('grid'), panel: $('panel'),
-    strip: $('strip'), overlay: $('overlay'), queueButton: $('queueButton'), logoutButton: $('logoutButton'),
+    strip: $('strip'), overlay: $('overlay'), queueButton: $('queueButton'), adminButton: $('adminButton'), logoutButton: $('logoutButton'),
     staffBadge: $('staffBadge')
   };
 
@@ -217,6 +217,7 @@
 
   function renderBar() {
     var staff = isStaff();
+    dom.adminButton.hidden = !staff;
     dom.queueButton.hidden = !staff;
     dom.logoutButton.hidden = !staff;
     dom.staffBadge.hidden = !staff;
@@ -913,7 +914,6 @@
     });
     cancel.disabled = true;
     buttons.appendChild(cancel);
-    buttons.appendChild(button('plain', '관리 페이지', function () { window.location.href = '/admin'; }));
     buttons.appendChild(button('plain', '닫기', closeOverlay));
     box.appendChild(buttons);
 
