@@ -215,6 +215,38 @@ svg { display: block; fill: none; stroke: currentColor; stroke-width: 3; stroke-
 .tile:active { background: var(--board-shade); }
 .tile[aria-pressed="true"] { background: var(--select); color: var(--paper); }
 .tile[aria-pressed="true"] .tile__no { color: var(--board); }
+/* 인기 탭: 묶음마다 제목 한 줄과 순위 칸 한 판. 칸은 한 줄에 셋씩 놓아 순위가 한눈에 보이게 한다. */
+.ranks__group + .ranks__group { margin-top: 1.25rem; }
+.ranks__head {
+  display: flex;
+  align-items: baseline;
+  margin: 0 0 0.5rem;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 1.5rem;
+  line-height: 1.1;
+}
+.ranks__days { margin-left: 0.625rem; font-family: var(--font-body); font-weight: 700; font-size: 1.0625rem; color: var(--torn-ink); }
+.grid--ranks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tile--rank { min-height: 6.5rem; }
+.tile__rank {
+  flex: none;
+  margin-right: 0.875rem;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 1.875rem;
+  line-height: 1;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tile__rank--first { font-size: 2.375rem; }
+.tile__words { display: flex; flex-direction: column; min-width: 0; }
+.tile__meta { margin-top: 0.25rem; font-size: 1.0625rem; font-weight: 700; color: var(--hint); }
+.tile[aria-pressed="true"] .tile__rank { color: var(--board); }
+.tile[aria-pressed="true"] .tile__meta { color: var(--paper); }
+.tile--torn .tile__rank, .tile--torn .tile__meta { color: var(--torn-ink); }
+
 /* 뽑는 중인 칸은 뜯겨서 판 바탕이 드러난다 */
 .tile--torn,
 .tile--torn[aria-pressed="true"] {
@@ -526,6 +558,7 @@ svg { display: block; fill: none; stroke: currentColor; stroke-width: 3; stroke-
   .main { display: flex; flex-direction: column; }
   .board { flex: 0 1 auto; max-height: 52%; }
   .tile { min-height: 4.5rem; }
+  .tile--rank { min-height: 5rem; }
   .panel { flex: 1 1 0; border-left: 0; border-top: 6px solid var(--ink); }
   .choice { min-height: 3rem; }
 }

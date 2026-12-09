@@ -31,7 +31,8 @@ CONTENT_KEYS = {"title", "order", "kiosk", "wait_between", "script", "seed_prefi
 MODE_KEYS = {"id", "label", "audience", "sheets", "same_sheets", "args", "field"}
 FIELD_KEYS = {"id", "type", "label", "arg", "audience", "default", "choices", "min", "max",
               "pattern", "max_length", "example", "required", "below"}
-GROUP_KEYS = {"title", "order"}
+GROUP_KEYS = {"title", "order", "popular"}
+POPULAR_MAX = 6   # group.toml 의 popular: 키오스크 인기 탭에 보일 최대 개수
 
 
 class HubError(ValueError):
@@ -92,6 +93,7 @@ class Group:
     name: str
     title: str
     order: int
+    popular: int = 0   # 키오스크 인기 탭에 이 묶음의 인기 콘텐츠를 몇 개 보일지. 0이면 보이지 않는다
 
 
 @dataclass(frozen=True)
@@ -291,8 +293,11 @@ def load(root: Path = ROOT) -> Catalog:
             shown = (folder / "group.toml").relative_to(root).as_posix()
             try:
                 table = _table(_read_toml(folder / "group.toml"), GROUP_KEYS, "")
+                popular = _typed(table, "popular", int, "", 0)
+                if not 0 <= popular <= POPULAR_MAX:
+                    raise HubError(f"popular는 0~{POPULAR_MAX} 사이여야 합니다")
                 groups[folder.name] = Group(folder.name, _need(table, "title", str, ""),
-                                            _typed(table, "order", int, "", 100))
+                                            _typed(table, "order", int, "", 100), popular)
             except HubError as e:
                 errors.append(f"{shown}: {str(e).lstrip(' :')}")
                 continue

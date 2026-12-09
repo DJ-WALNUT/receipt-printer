@@ -190,3 +190,16 @@ def summarize(rows: list, start: datetime.date, end: datetime.date, genders=(), 
         "age_gender": [{"age": a, "genders": age_gender[a]} for a in ages],
         "failures": failures[:FAILURE_LIST],
     }
+
+
+def popular(rows, names, top: int) -> list:
+    """names(메뉴 순서) 중 rows 에서 인쇄된 장수가 많은 것 top 개를 [{name, sheets}] 로.
+    장수가 같으면 작업 수, 그다음 메뉴 순서. 뽑힌 적 없는 것도 메뉴 순서로 채워 늘 top 개를 낸다."""
+    sheets, jobs = dict.fromkeys(names, 0), dict.fromkeys(names, 0)
+    for row in rows:
+        if row["content"] in sheets and row["done"] > 0:
+            sheets[row["content"]] += row["done"]
+            jobs[row["content"]] += 1
+    order = {name: index for index, name in enumerate(names)}
+    ranked = sorted(names, key=lambda name: (-sheets[name], -jobs[name], order[name]))
+    return [{"name": name, "sheets": sheets[name]} for name in ranked[:top]]

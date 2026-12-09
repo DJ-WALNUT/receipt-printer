@@ -1,6 +1,7 @@
 """관리 페이지: 이용실적 기록·합계·CSV, 만들어진 이미지 보기·지우기."""
 import datetime
 import time
+from pathlib import Path
 
 import pytest
 
@@ -8,7 +9,7 @@ import hub
 from fakes import FakeRunner, content, wait
 from kiosk.jobs import JobQueue
 from kiosk.server import create_app
-from kiosk.usage import UsageLog, filter_rows, summarize
+from kiosk.usage import UsageLog, filter_rows, popular, summarize
 
 PROFILE = {"gender": "여자", "age": "9~13세"}   # 방문자는 뽑기 전에 꼭 고른다
 
@@ -269,3 +270,54 @@ def test_csv_follows_the_same_filters(grouped):
     text = grouped.get("/api/admin/usage.csv?from=2026-11-01&to=2026-11-07&content=tarot").data.decode("utf-8")
     lines = text.strip().splitlines()
     assert len(lines) == 2 and ",tarot,타로," in lines[1]
+
+
+def test_popular_ranks_printed_sheets_then_jobs_then_menu_order():
+    rows = [{"content": "b", "done": 2}, {"content": "c", "done": 1}, {"content": "c", "done": 1},
+            {"content": "a", "done": 0}, {"content": "x", "done": 9}]
+    assert popular(rows, ["a", "b", "c", "d"], 3) == [
+        {"name": "c", "sheets": 2}, {"name": "b", "sheets": 2}, {"name": "a", "sheets": 0}]   # 같은 장수면 작업 많은 c 먼저
+    assert popular([], ["a", "b"], 3) == [{"name": "a", "sheets": 0}, {"name": "b", "sheets": 0}]
+
+
+def mode_toml(title, prefix, audience="all"):
+    return (f'title = "{title}"\nseed_prefix = "{prefix}"\n'
+            f'[[mode]]\nid = "new"\nlabel = "새 판"\naudience = "{audience}"\n')
+
+
+def test_catalog_lists_recent_visitor_favourites_for_popular_groups(tmp_path):
+    root = tmp_path / "root"
+    files = {"games/group.toml": 'title = "고전게임"\norder = 20\npopular = 2\n',
+             "games/sudoku/content.toml": mode_toml("스도쿠", "S"), "games/maze/content.toml": mode_toml("미로", "Z"),
+             "games/secret/content.toml": mode_toml("비밀", "X", "staff"),
+             "fortune/group.toml": 'title = "운세"\norder = 30\npopular = 3\n',
+             "fortune/tarot/content.toml": mode_toml("타로", "T"),
+             "rhythm/group.toml": 'title = "리듬게임"\norder = 40\n',
+             "rhythm/maimai/content.toml": mode_toml("maimai", "M")}
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+        (root / name).with_name(Path(name).parent.name + ".py").write_text("", encoding="utf-8")
+    today = datetime.date.today()
+
+    def line(days_ago, name, role, done):
+        when = (today - datetime.timedelta(days=days_ago)).isoformat()
+        return f"{when} 12:00:00,{name},{name},new,{role},{done},{done},done,,,,"
+    log = tmp_path / "usage.csv"
+    log.write_text("﻿" + LOG_HEAD + "\n" + "\n".join([
+        line(0, "maze", "visitor", 2), line(14, "maze", "visitor", 1),
+        line(15, "sudoku", "visitor", 9),      # 15일보다 오래됐다
+        line(1, "sudoku", "staff", 9),         # 관리자 인쇄는 세지 않는다
+        line(1, "secret", "visitor", 9),       # 방문자 메뉴에 없는 콘텐츠
+        line(2, "maimai", "visitor", 5)]) + "\n", encoding="utf-8")
+    app = create_app(queue=JobQueue(runner=FakeRunner()), pin="1234", root=root, usage_path=log)
+    data = app.test_client().get("/api/catalog").get_json()["popular"]
+    assert data == {"days": 15, "groups": [
+        {"name": "games", "title": "고전게임", "items": [{"name": "maze", "sheets": 3}, {"name": "sudoku", "sheets": 0}]},
+        {"name": "fortune", "title": "운세", "items": [{"name": "tarot", "sheets": 0}]}]}
+
+
+def test_group_popular_must_be_a_small_number(tmp_path):
+    (tmp_path / "games").mkdir()
+    (tmp_path / "games/group.toml").write_text('title = "고전게임"\npopular = 99', encoding="utf-8")
+    assert hub.load(tmp_path).errors and "popular" in hub.load(tmp_path).errors[0]

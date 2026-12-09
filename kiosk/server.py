@@ -16,7 +16,7 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory,
 import hub
 from kiosk.jobs import Busy, JobQueue
 from kiosk.theme import load_theme, theme_css
-from kiosk.usage import BUCKET_KEYS, UsageLog, filter_rows, summarize, to_csv
+from kiosk.usage import BUCKET_KEYS, UsageLog, filter_rows, popular, summarize, to_csv
 
 HERE = Path(__file__).resolve().parent
 STAFF_IDLE = 5 * 60        # 운영자 세션이 이만큼 쉬면 방문자로 돌아간다 (초)
@@ -24,6 +24,8 @@ LOGIN_TRIES = 5            # 비밀번호를 이만큼 틀리면
 LOGIN_LOCK = 60            # 이만큼 로그인을 막는다 (초)
 USAGE_PATH = HERE / "data" / "usage.csv"   # 이용실적 기록 (저장소에 올리지 않는다)
 STATS_DAYS = 30            # 관리 페이지에서 기간을 안 고르면 최근 이만큼
+POPULAR_DAYS = 15          # 키오스크 인기 탭은 최근 이만큼의 방문자 실적으로 순위를 낸다
+POPULAR_CACHE = 60         # 인기 순위를 이만큼(초) 지나야 실적 파일을 다시 읽는다
 IMAGE_PAGE = 60            # 이미지 목록 한 번에 보여 줄 개수
 IMAGE_NAME = re.compile(r"(\d{8})_(\d{6})(?:_(.+))?\.png")   # receipt.save_output 이 만드는 이름
 GENDERS = ["남자", "여자"]   # 뽑기 전에 고르는 성별 (이용실적 기록용)
@@ -102,9 +104,30 @@ def create_app(queue: JobQueue | None = None, pin: str | None = None, root: Path
     def get_theme():
         return Response(theme_css(theme), mimetype="text/css")
 
+    ranking = {"at": None, "value": None}
+
+    def popular_tab():
+        """인기 탭: popular 를 쓴 묶음마다 최근 POPULAR_DAYS일 방문자가 많이 뽑은 콘텐츠.
+        방문자 메뉴에 보이는 콘텐츠만 센다. 실적 파일은 POPULAR_CACHE초에 한 번만 읽는다."""
+        now = time.monotonic()
+        if ranking["at"] is not None and now - ranking["at"] < POPULAR_CACHE:
+            return ranking["value"]
+        end = datetime.date.today()
+        rows = [r for r in usage.rows(end - datetime.timedelta(days=POPULAR_DAYS - 1), end)
+                if r["role"] == hub.VISITOR]
+        groups = []
+        for item in hub.describe(catalog, hub.VISITOR)["menu"]:
+            group = catalog.groups.get(item.get("name")) if item.get("kind") == "group" else None
+            if group and group.popular:
+                groups.append({"name": group.name, "title": group.title,
+                               "items": popular(rows, [c["name"] for c in item["items"]], group.popular)})
+        ranking["at"], ranking["value"] = now, {"days": POPULAR_DAYS, "groups": groups}
+        return ranking["value"]
+
     @app.get("/api/catalog")
     def get_catalog():
         described = hub.describe(catalog, role(), nicknames)
+        described["popular"] = popular_tab()
         described["admin_enabled"] = bool(pin)
         described["name"] = theme["name"]
         described["version"] = version

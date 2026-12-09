@@ -15,6 +15,7 @@
   var RETRY = 5000;
   var REQUEST_TIMEOUT = 10000;       // 서버가 이만큼 답이 없으면 연결이 끊긴 것으로 본다
   var LONG_PRESS = 2000;             // 제목을 이만큼 누르면 관리자 비밀번호 입력
+  var POPULAR_TITLE = '인기';         // 맨 앞 인기 탭의 이름
 
   var state = {
     catalog: null,
@@ -124,7 +125,8 @@
         if (atHome() && !jobActive()) { window.location.reload(); }
         return;
       }
-      if (atHome() && result.data.role !== state.catalog.role) { setCatalog(result.data); }
+      if (atHome() && (result.data.role !== state.catalog.role ||
+                       JSON.stringify(result.data.popular || null) !== state.popularKey)) { setCatalog(result.data); }
       else { renderBar(); renderStrip(); }
     }).catch(function () { state.offline = true; renderBar(); renderStrip(); });
   }
@@ -140,6 +142,10 @@
       items.forEach(function (content) { number += 1; state.numbers[content.name] = number; });
       state.tabs.push({ title: item.title, items: items });
     });
+    // 인기 탭: 맨 앞에 두어 첫 화면이 된다. 순위에 든 콘텐츠도 위에서 매긴 번호를 그대로 쓴다
+    var ranks = popularGroups(catalog);
+    if (ranks.length) { state.tabs.unshift({ title: POPULAR_TITLE, items: [], ranks: ranks }); }
+    state.popularKey = JSON.stringify(catalog.popular || null);
     document.title = catalog.name;
     dom.name.textContent = catalog.name;
     if (state.tab >= state.tabs.length) { state.tab = 0; }
@@ -147,6 +153,22 @@
     var kept = state.content ? findContent(state.content.name) : null;
     if (kept) { choose(kept, false); } else { state.content = null; state.mode = null; }
     renderAll();
+  }
+
+  /* 서버가 준 인기 순위를 지금 메뉴의 콘텐츠로 바꾼다. 메뉴에 없는 것(안 보이는 콘텐츠)은 뺀다. */
+  function popularGroups(catalog) {
+    var popular = catalog.popular;
+    if (!popular || !popular.groups) { return []; }
+    var out = [];
+    popular.groups.forEach(function (group) {
+      var items = [];
+      group.items.forEach(function (item) {
+        var content = findContent(item.name);
+        if (content) { items.push({ content: content, sheets: item.sheets }); }
+      });
+      if (items.length) { out.push({ title: group.title, days: popular.days, items: items }); }
+    });
+    return out;
   }
 
   function findContent(name) {
@@ -245,31 +267,65 @@
     clear(dom.grid);
     var tab = state.tabs[state.tab];
     if (!tab) { return; }
-    var cells = tab.items.map(function (content) {
-      var node = button('tile', null, function () {
-        if (state.phase !== 'form') { return; }
-        choose(content, false);
-        renderGrid();
-        renderPanel();
-      });
+    if (tab.ranks) { return renderRanks(tab.ranks); }
+    dom.grid.className = 'grid';
+    fillGrid(dom.grid, tab.items.map(function (content) { return tile(content); }));
+  }
+
+  /* 칸 하나. rank 가 있으면 번호 대신 순위를 보이고, 제목 아래에 최근 뽑힌 장수를 단다. */
+  function tile(content, rank) {
+    var node = button('tile', null, function () {
+      if (state.phase !== 'form') { return; }
+      choose(content, false);
+      renderGrid();
+      renderPanel();
+    });
+    if (rank) {
+      node.className += ' tile--rank';
+      node.appendChild(el('span', 'tile__rank' + (rank.place === 1 ? ' tile__rank--first' : ''), rank.place + '위'));
+      var words = el('span', 'tile__words');
+      words.appendChild(el('span', 'tile__title', content.title));
+      if (rank.sheets > 0) { words.appendChild(el('span', 'tile__meta', rank.sheets + '장 뽑혔어요')); }
+      node.appendChild(words);
+    } else {
       node.appendChild(el('span', 'tile__no', String(state.numbers[content.name])));
       node.appendChild(el('span', 'tile__title', content.title));
-      node.setAttribute('aria-pressed', state.content && state.content.name === content.name ? 'true' : 'false');
-      if (state.jobContent === content.name && (jobActive() || state.phase === 'done')) {
-        node.className += ' tile--torn';
-        if (state.job && state.tornJob !== state.job.id) { node.className += ' tile--tearing'; state.tornJob = state.job.id; }
-      }
-      return node;
+    }
+    node.setAttribute('aria-pressed', state.content && state.content.name === content.name ? 'true' : 'false');
+    if (state.jobContent === content.name && (jobActive() || state.phase === 'done')) {
+      node.className += ' tile--torn';
+      if (state.job && state.tornJob !== state.job.id) { node.className += ' tile--tearing'; state.tornJob = state.job.id; }
+    }
+    return node;
+  }
+
+  /* 인기 탭: 묶음마다 제목 한 줄과 순위 칸들. */
+  function renderRanks(ranks) {
+    dom.grid.className = 'ranks';
+    ranks.forEach(function (group) {
+      var section = el('section', 'ranks__group');
+      var head = el('h2', 'ranks__head', group.title + ' 인기 순위');
+      head.appendChild(el('span', 'ranks__days', '최근 ' + group.days + '일'));
+      section.appendChild(head);
+      var grid = el('div', 'grid grid--ranks');
+      section.appendChild(grid);
+      dom.grid.appendChild(section);
+      fillGrid(grid, group.items.map(function (item, index) {
+        return tile(item.content, { place: index + 1, sheets: item.sheets });
+      }));
     });
-    cells.forEach(function (node) { dom.grid.appendChild(node); });
+  }
+
+  function fillGrid(grid, cells) {
+    cells.forEach(function (node) { grid.appendChild(node); });
     // 열 수는 CSS(--tile-min)와 판 너비가 정한다. 실제로 몇 열이 됐는지 읽어서 테두리를 맞춘다.
-    var columns = gridColumns();
+    var columns = gridColumns(grid);
     state.gridColumns = columns;
     while (cells.length % columns !== 0) {   // 마지막 줄의 빈자리도 판의 칸으로 채운다
       var filler = el('div', 'grid__filler');
       filler.setAttribute('aria-hidden', 'true');
       cells.push(filler);
-      dom.grid.appendChild(filler);
+      grid.appendChild(filler);
     }
     cells.forEach(function (node, index) {
       if (index % columns === columns - 1) { node.className += ' is-row-end'; }
@@ -277,8 +333,9 @@
     });
   }
 
-  function gridColumns() {
-    var tracks = window.getComputedStyle(dom.grid).gridTemplateColumns;
+  function gridColumns(grid) {
+    var node = grid || dom.grid.querySelector('.grid') || dom.grid;
+    var tracks = window.getComputedStyle(node).gridTemplateColumns;
     var count = tracks && tracks !== 'none' ? tracks.split(/\s+/).length : 0;
     return count > 0 ? count : 3;
   }
