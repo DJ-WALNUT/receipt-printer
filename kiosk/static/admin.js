@@ -391,6 +391,31 @@
     container.appendChild(list);
   }
 
+  // 연령대별 성별 표: 그래프 왼쪽에 같은 숫자를 칸으로 놓아 바로 읽게 한다. 맨 아래는 합계
+  function ageGenderTable(table, rows, genders) {
+    clear(table);
+    var metric = state.metric;
+    var sums = genders.map(function () { return 0; });
+    var all = 0;
+    var lines = rows.map(function (r) {
+      var values = genders.map(function (g) { return r.genders[g][metric]; });
+      var total = values.reduce(function (a, b) { return a + b; }, 0);
+      values.forEach(function (v, i) { sums[i] += v; });
+      all += total;
+      return { age: r.age, values: values, total: total };
+    });
+    head(table, ['연령대'].concat(genders, ['합계', '비율']));
+    var body = el('tbody');
+    lines.forEach(function (line) {
+      body.appendChild(row([line.age].concat(line.values.map(num), [num(line.total), pct(line.total, all) + '%']),
+                           line.total ? '' : 'zero'));
+    });
+    table.appendChild(body);
+    var foot = el('tfoot');
+    foot.appendChild(row(['합계'].concat(sums.map(num), [num(all), all ? '100%' : '0%'])));
+    table.appendChild(foot);
+  }
+
   // 요일 × 시간대: 한 가지 색의 진하기로 많고 적음을 보인다. 기록이 있는 시간대만 가로로 펼친다.
   function heatColor(t) {
     var low = [232, 237, 248];
@@ -569,6 +594,7 @@
     barList($('ages'), profile(data.by_age));
     $('ageGenderTitle').textContent = '연령대별 성별 ' + word;
     pairList($('ageGender'), data.age_gender, data.options.genders);
+    ageGenderTable($('ageGenderTable'), data.age_gender, data.options.genders);
 
     // 묶음, 모드
     $('groupsTitle').textContent = '묶음별 ' + word;

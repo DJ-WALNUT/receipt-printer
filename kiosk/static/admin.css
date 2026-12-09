@@ -103,6 +103,8 @@ button, input, select { font: inherit; color: inherit; }
 
 .columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1.25rem; align-items: start; margin-bottom: 1.25rem; }
 .columns--even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+/* 표(왼쪽)와 그래프(오른쪽)를 한 카드에 나란히 */
+.split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1.75rem; align-items: start; }
 .columns > .card { margin-bottom: 0; }
 .columns > div > .card:last-child { margin-bottom: 0; }
 .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -223,7 +225,7 @@ button, input, select { font: inherit; color: inherit; }
 
 @media (max-width: 800px) {
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .columns, .columns--even { grid-template-columns: minmax(0, 1fr); }
+  .columns, .columns--even, .split { grid-template-columns: minmax(0, 1fr); }
   .top__right { margin-left: 0; }
   .main { padding: 1rem; }
   .range__push { display: none; }
