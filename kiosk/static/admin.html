@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>관리 페이지</title>
 <link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/static/fonts.css">
 <link rel="stylesheet" href="/static/admin.css">
 </head>
 <body>
@@ -32,34 +33,94 @@
   </section>
 
   <section id="stats" hidden>
-    <div class="card filters">
+    <div class="card filters" id="filters">
       <div class="presets" id="presets">
         <button type="button" class="chip" data-days="1">오늘</button>
         <button type="button" class="chip" data-days="7">최근 7일</button>
         <button type="button" class="chip" data-days="30">최근 30일</button>
+        <button type="button" class="chip" data-days="90">최근 90일</button>
         <button type="button" class="chip" data-month="0">이번 달</button>
         <button type="button" class="chip" data-month="-1">지난 달</button>
       </div>
       <div class="range">
         <label>시작 <input class="input input--date" type="date" id="from"></label>
         <label>끝 <input class="input input--date" type="date" id="to"></label>
-        <button type="button" class="button" id="apply">보기</button>
-        <a class="button button--primary" id="csv" href="#">CSV 내려받기</a>
+        <button type="button" class="button" id="apply">기간 적용</button>
       </div>
+      <div class="range range--pickers">
+        <label>묶음 <select class="input" id="fGroup"></select></label>
+        <label>콘텐츠 <select class="input" id="fContent"></select></label>
+        <label>이용자 <select class="input" id="fRole">
+          <option value="">전체</option><option value="visitor">방문자</option><option value="staff">운영자</option>
+        </select></label>
+        <label>성별 <select class="input" id="fGender"></select></label>
+        <label>연령대 <select class="input" id="fAge"></select></label>
+        <button type="button" class="button" id="reset" hidden>필터 지우기</button>
+      </div>
+      <div class="range range--actions">
+        <span class="seg" role="group" aria-label="그래프 기준">
+          <button type="button" class="seg__button" data-metric="sheets" aria-pressed="true">장 수로 보기</button>
+          <button type="button" class="seg__button" data-metric="jobs" aria-pressed="false">작업 수로 보기</button>
+        </span>
+        <span class="range__push"></span>
+        <a class="button button--primary" id="csv" href="#">CSV 내려받기</a>
+        <button type="button" class="button" id="print">보고서 인쇄</button>
+      </div>
+    </div>
+
+    <div class="report">
+      <h2 class="report__title" id="reportTitle">이용실적 보고서</h2>
+      <p class="report__line" id="reportLine"></p>
     </div>
     <p class="notice" id="statsNotice" role="alert" hidden></p>
-    <div class="tiles" id="tiles"></div>
-    <div class="columns">
+
+    <div id="dashboard">
+      <div class="tiles" id="tiles"></div>
+
       <div class="card">
-        <h2>콘텐츠별</h2>
-        <table class="table" id="byContent"></table>
+        <h2 id="trendTitle">날짜별</h2>
+        <div id="trend"></div>
       </div>
+
+      <div class="columns columns--even">
+        <div class="card"><h2 id="hoursTitle">시간대별</h2><div id="hours"></div></div>
+        <div class="card"><h2 id="weekdaysTitle">요일별</h2><div id="weekdays"></div></div>
+      </div>
+
       <div class="card">
-        <h2>날짜별</h2>
-        <table class="table" id="byDate"></table>
+        <h2 id="heatTitle">요일 × 시간대</h2>
+        <div id="heat"></div>
+      </div>
+
+      <div class="columns columns--even">
+        <div class="card"><h2 id="gendersTitle">성별</h2><div id="genders"></div></div>
+        <div class="card"><h2 id="agesTitle">연령대</h2><div id="ages"></div></div>
+      </div>
+
+      <div class="card">
+        <h2 id="ageGenderTitle">연령대별 성별</h2>
+        <div id="ageGender"></div>
+      </div>
+
+      <div class="columns">
+        <div class="card">
+          <h2>콘텐츠별</h2>
+          <p class="hint hint--screen">콘텐츠 이름을 누르면 그 콘텐츠만 걸러서 봐요.</p>
+          <div class="scroll"><table class="table" id="byContent"></table></div>
+        </div>
+        <div>
+          <div class="card"><h2 id="groupsTitle">묶음별</h2><div id="groups"></div></div>
+          <div class="card"><h2 id="modesTitle">모드별</h2><div id="modes"></div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>최근 실패</h2>
+        <div class="scroll"><table class="table table--text" id="failures"></table></div>
       </div>
     </div>
-    <p class="hint">실적은 인쇄 작업이 끝날 때마다 기록됩니다. 장 수는 실제로 인쇄된 장 수입니다.</p>
+    <p class="hint">실적은 인쇄 작업이 끝날 때마다 기록됩니다. 장 수는 실제로 인쇄된 장 수이고, 작업 수는 실패·취소를 포함한 뽑기 횟수입니다.
+      성별·연령대는 방문자가 뽑기 전에 고른 값이며, 운영자 작업과 예전 기록은 '기록 없음'으로 셉니다.</p>
   </section>
 
   <section id="images" hidden>
@@ -92,6 +153,8 @@
     <div class="viewer__scroll"><img id="viewerImg" alt=""></div>
   </div>
 </div>
+
+<div class="tip" id="tip" role="tooltip" hidden></div>
 
 <script src="/static/admin.js"></script>
 </body>

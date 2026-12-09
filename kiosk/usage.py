@@ -82,41 +82,111 @@ class UsageLog:
 
     def csv_text(self, start=None, end=None) -> str:
         """기간 안의 기록을 엑셀용 CSV 문자열(BOM 포함)로."""
-        buf = io.StringIO()
-        buf.write("﻿")
-        writer = csv.writer(buf)
-        writer.writerow(COLUMNS)
-        for row in self.rows(start, end):
-            writer.writerow([row[k] for k in KEYS])
-        return buf.getvalue()
+        return to_csv(self.rows(start, end))
 
 
-def summarize(rows: list, start: datetime.date, end: datetime.date) -> dict:
-    """합계: 전체, 콘텐츠별(인쇄 장수 많은 순), 날짜별(기록 없는 날도 0으로)."""
-    def empty():
-        return {"jobs": 0, "sheets": 0, "visitor_sheets": 0, "staff_sheets": 0, "failed": 0}
+def to_csv(rows: list) -> str:
+    """기록(dict 목록)을 엑셀용 CSV 문자열(BOM 포함)로."""
+    buf = io.StringIO()
+    buf.write("﻿")
+    writer = csv.writer(buf)
+    writer.writerow(COLUMNS)
+    for row in rows:
+        writer.writerow([row[k] for k in KEYS])
+    return buf.getvalue()
 
-    def add(bucket, row):
-        bucket["jobs"] += 1
-        bucket["sheets"] += row["done"]
-        bucket["staff_sheets" if row["role"] == "staff" else "visitor_sheets"] += row["done"]
-        if row["state"] == "failed":
-            bucket["failed"] += 1
 
-    total, contents, days = empty(), {}, {}
+WEEKDAYS = ["월", "화", "수", "목", "금", "토", "일"]   # date.weekday() 순서
+FAILURE_LIST = 20   # 최근 실패 목록에 보여 줄 개수
+BUCKET_KEYS = ["jobs", "sheets", "requested", "visitor_sheets", "staff_sheets", "failed", "cancelled"]
+
+
+def filter_rows(rows: list, contents=None, role=None, gender=None, age=None) -> list:
+    """조건에 맞는 기록만. None인 조건은 보지 않는다. gender/age 가 ""이면 '기록 없음'(운영자, 옛 기록)만."""
+    return [r for r in rows
+            if (contents is None or r["content"] in contents)
+            and (role is None or r["role"] == role)
+            and (gender is None or r["gender"] == gender)
+            and (age is None or r["age"] == age)]
+
+
+def empty_bucket() -> dict:
+    return dict.fromkeys(BUCKET_KEYS, 0)
+
+
+def add_to(bucket: dict, row: dict):
+    bucket["jobs"] += 1
+    bucket["sheets"] += row["done"]
+    bucket["requested"] += row["sheets"]
+    bucket["staff_sheets" if row["role"] == "staff" else "visitor_sheets"] += row["done"]
+    if row["state"] == "failed":
+        bucket["failed"] += 1
+    elif row["state"] == "cancelled":
+        bucket["cancelled"] += 1
+
+
+def summarize(rows: list, start: datetime.date, end: datetime.date, genders=(), ages=()) -> dict:
+    """대시보드에 쓰는 합계 전부.
+
+    전체, 콘텐츠별(장수 많은 순, 모드별 내역 포함), 날짜별(빈 날도 0), 시간대별(0~23시), 요일별(월~일),
+    요일×시간 칸(작업 수·장수), 성별·연령대별(genders/ages 순서, 기록 없음은 key ""로 맨 뒤),
+    연령대별 성별, 최근 실패 목록.
+    """
+    total, contents, days = empty_bucket(), {}, {}
     day = start
     while day <= end:
-        days[day.isoformat()] = empty()
+        days[day.isoformat()] = empty_bucket()
         day += datetime.timedelta(days=1)
+    hours = [empty_bucket() for _ in range(24)]
+    weekdays = [empty_bucket() for _ in range(7)]
+    heat = [[{"jobs": 0, "sheets": 0} for _ in range(24)] for _ in range(7)]
+    by_gender = {g: empty_bucket() for g in genders}
+    by_age = {a: empty_bucket() for a in ages}
+    age_gender = {a: {g: {"jobs": 0, "sheets": 0} for g in genders} for a in ages}
+
     for row in rows:
-        add(total, row)
+        add_to(total, row)
         key = row["content"] or row["title"]
         if key not in contents:
-            contents[key] = {"name": row["content"], "title": row["title"], **empty()}
-        add(contents[key], row)
+            contents[key] = {"name": row["content"], "title": row["title"], **empty_bucket(), "modes": {}}
+        content = contents[key]
+        add_to(content, row)
+        add_to(content["modes"].setdefault(row["mode"], empty_bucket()), row)
         if row["date"] in days:
-            add(days[row["date"]], row)
-    by_content = sorted(contents.values(), key=lambda c: (-c["sheets"], -c["jobs"], c["title"]))
-    by_date = [{"date": d, **v} for d, v in days.items()]
-    return {"from": start.isoformat(), "to": end.isoformat(), "total": total,
-            "by_content": by_content, "by_date": by_date}
+            add_to(days[row["date"]], row)
+        hour = int(row["time"][11:13])
+        weekday = datetime.date.fromisoformat(row["date"]).weekday()
+        add_to(hours[hour], row)
+        add_to(weekdays[weekday], row)
+        heat[weekday][hour]["jobs"] += 1
+        heat[weekday][hour]["sheets"] += row["done"]
+        add_to(by_gender.setdefault(row["gender"], empty_bucket()), row)
+        add_to(by_age.setdefault(row["age"], empty_bucket()), row)
+        cell = age_gender.get(row["age"], {}).get(row["gender"])
+        if cell is not None:
+            cell["jobs"] += 1
+            cell["sheets"] += row["done"]
+
+    def ordered(table, order):   # 정해진 순서대로, 그 밖의 값은 뒤에, 기록 없음("")은 맨 뒤
+        keys = [k for k in order if k in table]
+        keys += sorted(k for k in table if k not in keys and k != "") + ([""] if "" in table else [])
+        return [{"key": k, **table[k]} for k in keys]
+
+    for content in contents.values():
+        content["modes"] = sorted(({"mode": m, **b} for m, b in content["modes"].items()),
+                                  key=lambda m: (-m["sheets"], -m["jobs"], m["mode"]))
+    failures = [{"time": r["time"], "content": r["content"], "title": r["title"], "mode": r["mode"],
+                 "message": r["message"]} for r in rows if r["state"] == "failed"]
+    failures.sort(key=lambda f: f["time"], reverse=True)
+    return {
+        "from": start.isoformat(), "to": end.isoformat(), "days": (end - start).days + 1, "total": total,
+        "by_content": sorted(contents.values(), key=lambda c: (-c["sheets"], -c["jobs"], c["title"])),
+        "by_date": [{"date": d, **v} for d, v in days.items()],
+        "by_hour": [{"hour": h, **b} for h, b in enumerate(hours)],
+        "by_weekday": [{"weekday": w, "label": WEEKDAYS[w], **b} for w, b in enumerate(weekdays)],
+        "heat": heat,
+        "by_gender": ordered(by_gender, genders),
+        "by_age": ordered(by_age, ages),
+        "age_gender": [{"age": a, "genders": age_gender[a]} for a in ages],
+        "failures": failures[:FAILURE_LIST],
+    }

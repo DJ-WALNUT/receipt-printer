@@ -16,7 +16,7 @@ from flask import Flask, Response, abort, jsonify, request, send_from_directory,
 import hub
 from kiosk.jobs import Busy, JobQueue
 from kiosk.theme import load_theme, theme_css
-from kiosk.usage import UsageLog, summarize
+from kiosk.usage import BUCKET_KEYS, UsageLog, filter_rows, summarize, to_csv
 
 HERE = Path(__file__).resolve().parent
 STAFF_IDLE = 5 * 60        # 운영자 세션이 이만큼 쉬면 방문자로 돌아간다 (초)
@@ -204,18 +204,80 @@ def create_app(queue: JobQueue | None = None, pin: str | None = None, root: Path
             abort(400)
         return start, end
 
+    def filters():
+        """?content=이름&group=묶음|none&role=visitor|staff&gender=…|none&age=…|none. 잘못되면 400.
+        none 은 '없음'(묶음 밖 콘텐츠, 성별·연령대 기록 없음)만 고른다."""
+        args = request.args
+        role, gender, age = args.get("role") or None, args.get("gender") or None, args.get("age") or None
+        content, group = args.get("content") or None, args.get("group") or None
+        if role not in (None, hub.VISITOR, hub.STAFF):
+            abort(400)
+        if gender == "none":
+            gender = ""
+        elif gender is not None and gender not in GENDERS:
+            abort(400)
+        if age == "none":
+            age = ""
+        elif age is not None and age not in AGES:
+            abort(400)
+        names = {content} if content else None
+        if group:
+            if group != "none" and group not in catalog.groups:
+                abort(400)
+            inside = {c.name for c in catalog.contents.values() if (c.group or "none") == group}
+            names = inside if names is None else names & inside
+        return {"contents": names, "role": role, "gender": gender, "age": age}
+
+    def group_of(name):
+        content = catalog.contents.get(name)
+        group = catalog.groups.get(content.group) if content and content.group else None
+        return (group.name, group.title) if group else ("", "묶음 없음")
+
     @app.get("/api/admin/stats")
     def admin_stats():
+        """대시보드 숫자 전부. 기간·필터는 period(), filters(). previous 는 바로 앞 같은 길이 기간의 합계."""
         staff_only()
         start, end = period()
-        return jsonify(summarize(usage.rows(start, end), start, end))
+        chosen = filters()
+        result = summarize(filter_rows(usage.rows(start, end), **chosen), start, end, GENDERS, AGES)
+        length = datetime.timedelta(days=(end - start).days + 1)
+        before_start, before_end = start - length, start - datetime.timedelta(days=1)
+        before = summarize(filter_rows(usage.rows(before_start, before_end), **chosen), before_start, before_end)
+        result["previous"] = {"from": before_start.isoformat(), "to": before_end.isoformat(),
+                              "total": before["total"]}
+
+        groups = {g.name: {"name": g.name, "title": g.title, **dict.fromkeys(BUCKET_KEYS, 0)}
+                  for g in sorted(catalog.groups.values(), key=lambda g: g.order)}
+        groups[""] = {"name": "", "title": "묶음 없음", **dict.fromkeys(BUCKET_KEYS, 0)}
+        for item in result["by_content"]:
+            item["group"], item["group_title"] = group_of(item["name"])
+            content = catalog.contents.get(item["name"])
+            labels = {m.id: m.label for m in content.modes} if content else {}
+            for mode in item["modes"]:
+                mode["label"] = labels.get(mode["mode"], mode["mode"] or "-")
+            for key in BUCKET_KEYS:
+                groups[item["group"]][key] += item[key]
+        result["by_group"] = sorted(groups.values(), key=lambda g: (-g["sheets"], -g["jobs"]))
+        for failure in result["failures"]:
+            content = catalog.contents.get(failure["content"])
+            labels = {m.id: m.label for m in content.modes} if content else {}
+            failure["mode_label"] = labels.get(failure["mode"], failure["mode"])
+        result["options"] = {
+            "contents": [{"name": c.name, "title": c.title, "group": c.group or ""}
+                         for c in sorted(catalog.contents.values(), key=lambda c: c.title)],
+            "groups": [{"name": g.name, "title": g.title}
+                       for g in sorted(catalog.groups.values(), key=lambda g: g.order)],
+            "genders": GENDERS, "ages": AGES,
+        }
+        return jsonify(result)
 
     @app.get("/api/admin/usage.csv")
     def admin_usage_csv():
         staff_only()
         start, end = period()
+        rows = filter_rows(usage.rows(start, end), **filters())
         name = f"usage_{start:%Y%m%d}-{end:%Y%m%d}.csv"
-        return Response(usage.csv_text(start, end), mimetype="text/csv",
+        return Response(to_csv(rows), mimetype="text/csv",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     def output_dir(name):
